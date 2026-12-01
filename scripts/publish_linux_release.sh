@@ -6,7 +6,7 @@ version=${2:?VERSION is required}
 : "${GITHUB_REPOSITORY:?}"
 : "${GITHUB_SHA:?}"
 : "${GH_TOKEN:?}"
-release_tag=Realease
+release_tag=Release
 shopt -s nullglob
 files=("$package_dir"/*)
 if [ "${#files[@]}" -eq 0 ]; then
