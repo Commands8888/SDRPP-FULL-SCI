@@ -384,9 +384,8 @@ private:
         }
 
         centerX = (float)x;
-        // Keep separate center/edge hit targets even when the true notch is
-        // narrower than a few screen pixels. The tooltip still reports the
-        // exact configured width; only the draggable overlay is widened.
+        // Geometry follows the configured width. Pointer hit padding is
+        // applied separately in processNotchInput().
         // Draw the configured bandwidth faithfully. Mouse hit padding is
         // handled separately below and must not inflate the visible notch.
         const float halfPixels =
