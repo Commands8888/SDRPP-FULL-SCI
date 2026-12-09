@@ -22,6 +22,14 @@ enum {
     RADIO_IFACE_CMD_REMOVE_FROM_AFCHAIN,
     RADIO_IFACE_CMD_ENABLE_IN_AFCHAIN,
     RADIO_IFACE_CMD_DISABLE_IN_AFCHAIN,
+
+    // Runtime injection of complex IQ processors into an individual radio's
+    // IF chain, after its VFO channelizer and before the demodulator.
+    RADIO_IFACE_CMD_ADD_TO_IFCHAIN,
+    RADIO_IFACE_CMD_REMOVE_FROM_IFCHAIN,
+    RADIO_IFACE_CMD_ENABLE_IN_IFCHAIN,
+    RADIO_IFACE_CMD_DISABLE_IN_IFCHAIN,
+    RADIO_IFACE_CMD_GET_IF_SAMPLE_RATE,
 };
 
 enum {
