@@ -16,6 +16,7 @@
 #include <core.h>
 #include <stdint.h>
 #include <array>
+#include <map>
 #include <algorithm>
 #include <utils/optionlist.h>
 #include <radio_interface.h>
@@ -441,6 +442,10 @@ private:
         }
         selectedDemod = demod;
 
+        // External IQ processors remain requested across mode changes, but are
+        // physically bypassed for digital DSD/oldDSD demodulators.
+        syncExternalIFBlocks();
+
         // Give the demodulator the most recent audio SR
         selectedDemod->AFSampRateChanged(audioSampleRate);
 
@@ -784,6 +789,40 @@ private:
         config.release(true);
     }
 
+    bool isDigitalDemodSelected() const {
+#ifdef SDRPP_FULL_DSD
+        return selectedDemodID == RADIO_DEMOD_DSD ||
+               selectedDemodID == RADIO_DEMOD_OLDDSD;
+#else
+        return false;
+#endif
+    }
+
+    void syncExternalIFBlocks() {
+        const bool allowIQProcessing = !isDigitalDemodSelected();
+        for (auto& [processor, requestedEnabled] : externalIFBlocks) {
+            const bool shouldEnable = requestedEnabled && allowIQProcessing;
+            ifChain.setBlockEnabled(processor, shouldEnable,
+                [this](dsp::stream<dsp::complex_t>* output) {
+                    if (selectedDemod) { selectedDemod->setInput(output); }
+                });
+        }
+    }
+
+    void setExternalIFBlockEnabled(
+            dsp::Processor<dsp::complex_t, dsp::complex_t>* processor,
+            bool requestedEnabled) {
+        auto it = externalIFBlocks.find(processor);
+        if (it == externalIFBlocks.end()) { return; }
+
+        it->second = requestedEnabled;
+        const bool shouldEnable = requestedEnabled && !isDigitalDemodSelected();
+        ifChain.setBlockEnabled(processor, shouldEnable,
+            [this](dsp::stream<dsp::complex_t>* output) {
+                if (selectedDemod) { selectedDemod->setInput(output); }
+            });
+    }
+
     static void vfoUserChangedBandwidthHandler(double newBw, void* ctx) {
         RadioModule* _this = (RadioModule*)ctx;
         _this->setBandwidth(newBw);
@@ -819,11 +858,46 @@ private:
             case RADIO_IFACE_CMD_DISABLE_IN_AFCHAIN:
                 _this->afChain.setBlockEnabled((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, false, [=](dsp::stream<dsp::stereo_t>* out) { _this->stream.setInput(out); });
                 return;
+            case RADIO_IFACE_CMD_ADD_TO_IFCHAIN: {
+                auto* processor = (dsp::Processor<dsp::complex_t, dsp::complex_t>*)in;
+                if (_this->externalIFBlocks.find(processor) == _this->externalIFBlocks.end()) {
+                    _this->externalIFBlocks[processor] = false;
+                    _this->ifChain.addBlock(processor, false);
+                }
+                return;
+            }
+            case RADIO_IFACE_CMD_REMOVE_FROM_IFCHAIN: {
+                auto* processor = (dsp::Processor<dsp::complex_t, dsp::complex_t>*)in;
+                auto it = _this->externalIFBlocks.find(processor);
+                if (it != _this->externalIFBlocks.end()) {
+                    _this->ifChain.removeBlock(processor,
+                        [=](dsp::stream<dsp::complex_t>* output) {
+                            if (_this->selectedDemod) {
+                                _this->selectedDemod->setInput(output);
+                            }
+                        });
+                    _this->externalIFBlocks.erase(it);
+                }
+                return;
+            }
+            case RADIO_IFACE_CMD_ENABLE_IN_IFCHAIN:
+                _this->setExternalIFBlockEnabled(
+                    (dsp::Processor<dsp::complex_t, dsp::complex_t>*)in, true);
+                return;
+            case RADIO_IFACE_CMD_DISABLE_IN_IFCHAIN:
+                _this->setExternalIFBlockEnabled(
+                    (dsp::Processor<dsp::complex_t, dsp::complex_t>*)in, false);
+                return;
             }
         }
 
         // If no demod is selected, reject the command
         if (!_this->selectedDemod) { return; }
+
+        if (code == RADIO_IFACE_CMD_GET_IF_SAMPLE_RATE && out) {
+            *(double*)out = _this->selectedDemod->getIFSampleRate();
+            return;
+        }
 
         // Execute commands
         if (code == RADIO_IFACE_CMD_GET_MODE && out) {
@@ -893,6 +967,7 @@ private:
 
     // IF chain
     dsp::chain<dsp::complex_t> ifChain;
+    std::map<dsp::Processor<dsp::complex_t, dsp::complex_t>*, bool> externalIFBlocks;
     dsp::noise_reduction::NoiseBlanker nb;
     dsp::noise_reduction::FMIF fmnr;
     dsp::noise_reduction::PowerSquelch powerSquelch;
