@@ -42,10 +42,6 @@ namespace sci_iq_notch {
             p.enabled.store(enabled, std::memory_order_release);
         }
 
-        bool isIdle() const {
-            return idle.load(std::memory_order_acquire);
-        }
-
         int run() override {
             const int count = _in->read();
             if (count < 0) { return -1; }
@@ -132,7 +128,6 @@ namespace sci_iq_notch {
             const float sampleRate = targetSampleRate.load(std::memory_order_relaxed);
             if (!std::isfinite(sampleRate) || sampleRate < 100.0f) {
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
-                idle.store(true, std::memory_order_release);
                 return;
             }
 
@@ -166,11 +161,9 @@ namespace sci_iq_notch {
                     resetState(state);
                 }
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
-                idle.store(true, std::memory_order_release);
                 return;
             }
 
-            idle.store(false, std::memory_order_release);
 
             const float mixAlpha = 1.0f - std::exp(-1.0f / (sampleRate * 0.020f));
             constexpr int CONTROL_BLOCK = 128;
@@ -257,20 +250,11 @@ namespace sci_iq_notch {
                 }
             }
 
-            bool stillActive = false;
-            for (int n = 0; n < NOTCH_COUNT; ++n) {
-                if (states[n].targetMix > 0.00001f || states[n].mix > 0.00001f) {
-                    stillActive = true;
-                    break;
-                }
-            }
-            idle.store(!stillActive, std::memory_order_release);
         }
 
         std::array<NotchParameters, NOTCH_COUNT> parameters {};
         std::array<FilterState, NOTCH_COUNT> states {};
         std::atomic<float> targetSampleRate { 48000.0f };
-        std::atomic<bool> idle { true };
         float appliedSampleRate = 0.0f;
     };
 
