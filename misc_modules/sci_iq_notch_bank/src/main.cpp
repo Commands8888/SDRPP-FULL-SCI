@@ -396,8 +396,11 @@ private:
         }
 
         centerX = (float)x;
+        // Keep separate center/edge hit targets even when the true notch is
+        // narrower than a few screen pixels. The tooltip still reports the
+        // exact configured width; only the draggable overlay is widened.
         const float halfPixels = std::max(
-            3.0f, (float)(notch.widthHz * 0.5 * args.freqToPixelRatio));
+            8.0f, (float)(notch.widthHz * 0.5 * args.freqToPixelRatio));
         leftX = centerX - halfPixels;
         rightX = centerX + halfPixels;
         return rightX >= args.min.x && leftX <= args.max.x;
@@ -529,7 +532,7 @@ private:
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
             else {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             }
 
             if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { continue; }
