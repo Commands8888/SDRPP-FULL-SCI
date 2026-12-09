@@ -207,28 +207,16 @@ private:
     }
 
     void syncChainState(RadioBank& bank) {
-        if (!bank.addedToIF) { return; }
+        // Keep the lightweight processor attached while this module is active.
+        // Its DSP-side all-off path is a bit-transparent memcpy bypass. Avoid
+        // toggling IF-chain routing based on an asynchronous idle flag: doing so
+        // could leave the demodulator disconnected after the last notch is disabled.
+        if (!bank.addedToIF || bank.ifChainEnabled) { return; }
 
-        bool anyTargetEnabled = false;
-        for (const NotchUI& notch : bank.notches) {
-            if (notch.enabled && notch.depthDb > 0.01f) {
-                anyTargetEnabled = true;
-                break;
-            }
-        }
-
-        if (anyTargetEnabled && !bank.ifChainEnabled) {
-            if (core::modComManager.callInterface(
-                    bank.name, RADIO_IFACE_CMD_ENABLE_IN_IFCHAIN,
-                    bank.processor.get(), nullptr)) {
-                bank.ifChainEnabled = true;
-            }
-        }
-        else if (!anyTargetEnabled && bank.ifChainEnabled && bank.processor->isIdle()) {
-            core::modComManager.callInterface(
-                bank.name, RADIO_IFACE_CMD_DISABLE_IN_IFCHAIN,
-                bank.processor.get(), nullptr);
-            bank.ifChainEnabled = false;
+        if (core::modComManager.callInterface(
+                bank.name, RADIO_IFACE_CMD_ENABLE_IN_IFCHAIN,
+                bank.processor.get(), nullptr)) {
+            bank.ifChainEnabled = true;
         }
     }
 
@@ -396,11 +384,12 @@ private:
         }
 
         centerX = (float)x;
-        // Keep separate center/edge hit targets even when the true notch is
-        // narrower than a few screen pixels. The tooltip still reports the
-        // exact configured width; only the draggable overlay is widened.
-        const float halfPixels = std::max(
-            8.0f, (float)(notch.widthHz * 0.5 * args.freqToPixelRatio));
+        // Geometry follows the configured width. Pointer hit padding is
+        // applied separately in processNotchInput().
+        // Draw the configured bandwidth faithfully. Mouse hit padding is
+        // handled separately below and must not inflate the visible notch.
+        const float halfPixels =
+            (float)(notch.widthHz * 0.5 * args.freqToPixelRatio);
         leftX = centerX - halfPixels;
         rightX = centerX + halfPixels;
         return rightX >= args.min.x && leftX <= args.max.x;
@@ -418,6 +407,8 @@ private:
         if (vfo == gui::waterfall.vfos.end()) { return; }
 
         for (int i = 0; i < (int)bank.notches.size(); ++i) {
+            if (!bank.notches[i].enabled) { continue; }
+
             float centerX, leftX, rightX;
             double absoluteFrequency;
             if (!getMarkerGeometry(bank, i, args, centerX, leftX, rightX,
@@ -426,12 +417,12 @@ private:
             }
 
             const NotchUI& notch = bank.notches[i];
-            const float alpha = notch.enabled ? 0.30f : 0.09f;
+            const float alpha = 0.30f;
             const ImU32 fill = ImGui::ColorConvertFloat4ToU32(
                 ImVec4(notch.color.x, notch.color.y, notch.color.z, alpha));
             const ImU32 edge = ImGui::ColorConvertFloat4ToU32(
                 ImVec4(notch.color.x, notch.color.y, notch.color.z,
-                       notch.enabled ? 0.95f : 0.40f));
+                       0.95f));
 
             const float clippedLeft = std::max(leftX, args.min.x);
             const float clippedRight = std::min(rightX, args.max.x);
@@ -509,6 +500,8 @@ private:
 
         RadioBank& bank = *it->second;
         for (int i = 0; i < (int)bank.notches.size(); ++i) {
+            if (!bank.notches[i].enabled) { continue; }
+
             ImGui::WaterFall::FFTRedrawArgs geometry {};
             geometry.min = args.fftRectMin;
             geometry.max = args.fftRectMax;

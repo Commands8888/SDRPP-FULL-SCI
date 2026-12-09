@@ -42,10 +42,6 @@ namespace sci_iq_notch {
             p.enabled.store(enabled, std::memory_order_release);
         }
 
-        bool isIdle() const {
-            return idle.load(std::memory_order_acquire);
-        }
-
         int run() override {
             const int count = _in->read();
             if (count < 0) { return -1; }
@@ -131,8 +127,8 @@ namespace sci_iq_notch {
         void process(const dsp::complex_t* input, dsp::complex_t* output, int count) {
             const float sampleRate = targetSampleRate.load(std::memory_order_relaxed);
             if (!std::isfinite(sampleRate) || sampleRate < 100.0f) {
+                for (auto& state : states) { resetState(state); }
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
-                idle.store(true, std::memory_order_release);
                 return;
             }
 
@@ -143,26 +139,32 @@ namespace sci_iq_notch {
                 for (auto& state : states) { resetState(state); }
             }
 
-            bool workNeeded = false;
+            // If no notch is requested, bypass the entire bank immediately.
+            // Do not wait for an "idle" handshake with the IF-chain: all-off must
+            // restore the original IQ stream on the very next processing block.
+            bool anyTargetActive = false;
             for (int n = 0; n < NOTCH_COUNT; ++n) {
                 const bool enabled = parameters[n].enabled.load(std::memory_order_acquire);
                 const float depth = parameters[n].depthDb.load(std::memory_order_relaxed);
                 const float targetMix = enabled
                     ? 1.0f - std::pow(10.0f, -std::clamp(depth, 0.0f, 100.0f) / 20.0f)
                     : 0.0f;
-                if (targetMix > 0.00001f || states[n].mix > 0.00001f) {
-                    workNeeded = true;
+                if (targetMix > 0.00001f) {
+                    anyTargetActive = true;
+                    break;
                 }
             }
 
-            // Bit-transparent bypass after the last notch has faded out.
-            if (!workNeeded) {
+            if (!anyTargetActive) {
+                // Clear delay lines as well as passing IQ unchanged. This prevents
+                // stale filter history from reappearing when a notch is re-enabled.
+                for (auto& state : states) {
+                    resetState(state);
+                }
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
-                idle.store(true, std::memory_order_release);
                 return;
             }
 
-            idle.store(false, std::memory_order_release);
 
             const float mixAlpha = 1.0f - std::exp(-1.0f / (sampleRate * 0.020f));
             constexpr int CONTROL_BLOCK = 128;
@@ -249,20 +251,11 @@ namespace sci_iq_notch {
                 }
             }
 
-            bool stillActive = false;
-            for (int n = 0; n < NOTCH_COUNT; ++n) {
-                if (states[n].targetMix > 0.00001f || states[n].mix > 0.00001f) {
-                    stillActive = true;
-                    break;
-                }
-            }
-            idle.store(!stillActive, std::memory_order_release);
         }
 
         std::array<NotchParameters, NOTCH_COUNT> parameters {};
         std::array<FilterState, NOTCH_COUNT> states {};
         std::atomic<float> targetSampleRate { 48000.0f };
-        std::atomic<bool> idle { true };
         float appliedSampleRate = 0.0f;
     };
 
