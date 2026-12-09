@@ -127,6 +127,7 @@ namespace sci_iq_notch {
         void process(const dsp::complex_t* input, dsp::complex_t* output, int count) {
             const float sampleRate = targetSampleRate.load(std::memory_order_relaxed);
             if (!std::isfinite(sampleRate) || sampleRate < 100.0f) {
+                for (auto& state : states) { resetState(state); }
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
                 return;
             }
