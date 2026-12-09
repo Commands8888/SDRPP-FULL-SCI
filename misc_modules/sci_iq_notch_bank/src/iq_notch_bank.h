@@ -143,20 +143,28 @@ namespace sci_iq_notch {
                 for (auto& state : states) { resetState(state); }
             }
 
-            bool workNeeded = false;
+            // If no notch is requested, bypass the entire bank immediately.
+            // Do not wait for an "idle" handshake with the IF-chain: all-off must
+            // restore the original IQ stream on the very next processing block.
+            bool anyTargetActive = false;
             for (int n = 0; n < NOTCH_COUNT; ++n) {
                 const bool enabled = parameters[n].enabled.load(std::memory_order_acquire);
                 const float depth = parameters[n].depthDb.load(std::memory_order_relaxed);
                 const float targetMix = enabled
                     ? 1.0f - std::pow(10.0f, -std::clamp(depth, 0.0f, 100.0f) / 20.0f)
                     : 0.0f;
-                if (targetMix > 0.00001f || states[n].mix > 0.00001f) {
-                    workNeeded = true;
+                if (targetMix > 0.00001f) {
+                    anyTargetActive = true;
+                    break;
                 }
             }
 
-            // Bit-transparent bypass after the last notch has faded out.
-            if (!workNeeded) {
+            if (!anyTargetActive) {
+                // Clear delay lines as well as passing IQ unchanged. This prevents
+                // stale filter history from reappearing when a notch is re-enabled.
+                for (auto& state : states) {
+                    resetState(state);
+                }
                 std::memcpy(output, input, (size_t)count * sizeof(dsp::complex_t));
                 idle.store(true, std::memory_order_release);
                 return;
